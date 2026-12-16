@@ -162,6 +162,26 @@ namespace Exiled.API.Features
         }
 
         /// <summary>
+        /// Gets the players currently using this phone.
+        /// </summary>
+        public IEnumerable<Player> CurrentUsers
+        {
+            get
+            {
+                foreach (LandlineCallManager.PhoneUser user in LandlineCallManager.ServerPhoneUsers)
+                {
+                    if (user.Phone == Base && Player.TryGet(user.Player, out Player player))
+                        yield return player;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets the number of users registered on this phone by the server.
+        /// </summary>
+        public int UserCount => LandlineCallManager.ServerGetPhoneUsers(Base);
+
+        /// <summary>
         /// Gets a <see cref="IEnumerable{T}"/> of <see cref="Phone"/> which contains all the <see cref="Phone"/> instances given a <see cref="IEnumerable{T}"/> of <see cref="LandlinePhone"/>.
         /// </summary>
         /// <param name="phones">The <see cref="IEnumerable{T}"/> of <see cref="LandlinePhone"/>.</param>
@@ -259,6 +279,17 @@ namespace Exiled.API.Features
         /// <param name="result">A <see cref="IEnumerable{T}"/> of <see cref="Phone"/> which contains elements that satify the condition.</param>
         /// <returns><see langword="true"/> if <see cref="Phone"/> is not <see langword="null"/>, or <see langword="false"/> if <see cref="Phone"/> is <see langword="null"/>.</returns>
         public static bool TryGet(Func<Phone, bool> predicate, out IEnumerable<Phone> result) => (result = Get(predicate)).Any();
+
+        /// <summary>
+        /// Interacts with this phone to start, join, or disconnect a call as its current state allows.
+        /// </summary>
+        /// <param name="player">The interacting player. Defaults to <see cref="Server.Host"/>.</param>
+        public void TriggerPhone(Player player = null)
+        {
+            player ??= Server.Host;
+            if (player is not null)
+                Base.ServerInteract(player.ReferenceHub, 0);
+        }
 
         /// <summary>
         /// Returns the Phone in a human-readable format.
