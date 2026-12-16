@@ -145,10 +145,21 @@ namespace Exiled.API.Features
         }
 
         /// <summary>
-        /// Gets the player currently using this phone.
+        /// Gets the first player currently using this phone, or <see langword="null"/> if none is available.
         /// </summary>
-        /// <remarks>Can be <see langword="null"/>.</remarks>
-        public Player CurrentUser => Player.Get(LandlineCallManager.ServerGetPhoneUsers(Base));
+        public Player CurrentUser
+        {
+            get
+            {
+                foreach (LandlineCallManager.PhoneUser user in LandlineCallManager.ServerPhoneUsers)
+                {
+                    if (user.Phone == Base && Player.TryGet(user.Player, out Player player))
+                        return player;
+                }
+
+                return null;
+            }
+        }
 
         /// <summary>
         /// Gets a <see cref="IEnumerable{T}"/> of <see cref="Phone"/> which contains all the <see cref="Phone"/> instances given a <see cref="IEnumerable{T}"/> of <see cref="LandlinePhone"/>.
