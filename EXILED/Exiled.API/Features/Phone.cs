@@ -98,6 +98,7 @@ namespace Exiled.API.Features
             {
                 Base.Position = value;
                 Transform.position = value;
+                Room = null;
                 Map.Respawn(Base);
             }
         }
@@ -119,7 +120,11 @@ namespace Exiled.API.Features
         /// <summary>
         /// Gets the phone's <see cref="Room"/>.
         /// </summary>
-        public Room Room => field ??= Room.Get(Base.Position);
+        public Room Room
+        {
+            get => field ??= Room.Get(Base.Position);
+            private set;
+        }
 
         /// <summary>
         /// Gets the phone's <see cref="PhoneType"/>.
