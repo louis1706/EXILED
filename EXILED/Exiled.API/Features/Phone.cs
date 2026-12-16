@@ -369,6 +369,34 @@ namespace Exiled.API.Features
         }
 
         /// <summary>
+        /// Rings the other phones if this phone is idle and the line is free.
+        /// </summary>
+        public void DialOut()
+        {
+            if (State == LandlinePhone.PhoneState.Idle && LandlinePhone.InCallInstances.Count == 0)
+                Base.ServerDialOut();
+        }
+
+        /// <summary>
+        /// Answers a ringing phone or joins an ongoing call from an idle phone.
+        /// </summary>
+        public void JoinCall()
+        {
+            if (IsRinging || (State == LandlinePhone.PhoneState.Idle && LandlinePhone.InCallInstances.Count > 0))
+                Base.ServerJoinCall();
+        }
+
+        /// <summary>
+        /// Disconnects this phone from the current call, even if several players are using it.
+        /// </summary>
+        /// <remarks>Use <see cref="TriggerPhone"/> to apply the normal player interaction rules.</remarks>
+        public void Disconnect()
+        {
+            if (IsInCall)
+                Base.ServerDisconnect();
+        }
+
+        /// <summary>
         /// Returns the Phone in a human-readable format.
         /// </summary>
         /// <returns>A string containing Phone-related data.</returns>
