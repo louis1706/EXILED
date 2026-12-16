@@ -73,6 +73,11 @@ namespace Exiled.API.Features
         public static IReadOnlyCollection<Phone> List => LandlinePhoneToPhone.Values;
 
         /// <summary>
+        /// Gets a snapshot of the phones participating in the current call.
+        /// </summary>
+        public static IEnumerable<Phone> InCallPhones => Get(LandlinePhone.InCallInstances).ToArray();
+
+        /// <summary>
         /// Gets the base <see cref="LandlinePhone"/>.
         /// </summary>
         public LandlinePhone Base { get; }
@@ -98,6 +103,7 @@ namespace Exiled.API.Features
             {
                 Base.Position = value;
                 Transform.position = value;
+                Room = null;
                 Map.Respawn(Base);
             }
         }
@@ -119,7 +125,11 @@ namespace Exiled.API.Features
         /// <summary>
         /// Gets the phone's <see cref="Room"/>.
         /// </summary>
-        public Room Room => field ??= Room.Get(Base.Position);
+        public Room Room
+        {
+            get => field ??= Room.Get(Base.Position);
+            private set;
+        }
 
         /// <summary>
         /// Gets the phone's <see cref="PhoneType"/>.
@@ -145,10 +155,51 @@ namespace Exiled.API.Features
         }
 
         /// <summary>
-        /// Gets the player currently using this phone.
+        /// Gets a value indicating whether this phone is in a call.
         /// </summary>
-        /// <remarks>Can be <see langword="null"/>.</remarks>
-        public Player CurrentUser => Player.Get(LandlineCallManager.ServerGetPhoneUsers(Base));
+        public bool IsInCall => State == LandlinePhone.PhoneState.InCall;
+
+        /// <summary>
+        /// Gets a value indicating whether this phone is ringing.
+        /// </summary>
+        public bool IsRinging => State == LandlinePhone.PhoneState.Ringing;
+
+        /// <summary>
+        /// Gets the first player currently using this phone, or <see langword="null"/> if none is available.
+        /// </summary>
+        public Player CurrentUser
+        {
+            get
+            {
+                foreach (LandlineCallManager.PhoneUser user in LandlineCallManager.ServerPhoneUsers)
+                {
+                    if (user.Phone == Base && Player.TryGet(user.Player, out Player player))
+                        return player;
+                }
+
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Gets the players currently using this phone.
+        /// </summary>
+        public IEnumerable<Player> CurrentUsers
+        {
+            get
+            {
+                foreach (LandlineCallManager.PhoneUser user in LandlineCallManager.ServerPhoneUsers)
+                {
+                    if (user.Phone == Base && Player.TryGet(user.Player, out Player player))
+                        yield return player;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets the number of users registered on this phone by the server.
+        /// </summary>
+        public int UserCount => LandlineCallManager.ServerGetPhoneUsers(Base);
 
         /// <summary>
         /// Gets a <see cref="IEnumerable{T}"/> of <see cref="Phone"/> which contains all the <see cref="Phone"/> instances given a <see cref="IEnumerable{T}"/> of <see cref="LandlinePhone"/>.
@@ -179,6 +230,26 @@ namespace Exiled.API.Features
         /// <param name="gameObject">The base <see cref="UnityEngine.GameObject"/>.</param>
         /// <returns>A <see cref="Phone"/> or <see langword="null"/> if not found.</returns>
         public static Phone Get(GameObject gameObject) => !gameObject ? null : Get(gameObject.GetComponentInParent<LandlinePhone>(false));
+
+        /// <summary>
+        /// Gets the phone currently used by a player.
+        /// </summary>
+        /// <param name="player">The player to look up.</param>
+        /// <returns>The player's phone, or <see langword="null"/> if the player is not using a phone.</returns>
+        public static Phone Get(Player player)
+        {
+            ReferenceHub hub = player?.ReferenceHub;
+            if (hub == null)
+                return null;
+
+            foreach (LandlineCallManager.PhoneUser user in LandlineCallManager.ServerPhoneUsers)
+            {
+                if (user.Player == hub)
+                    return Get(user.Phone);
+            }
+
+            return null;
+        }
 
         /// <summary>
         /// Gets a <see cref="Phone"/> given the specified <paramref name="phoneName"/>.
@@ -226,6 +297,14 @@ namespace Exiled.API.Features
         public static bool TryGet(GameObject gameObject, out Phone result) => (result = Get(gameObject)) != null;
 
         /// <summary>
+        /// Tries to get the phone currently used by a player.
+        /// </summary>
+        /// <param name="player">The player to look up.</param>
+        /// <param name="result">The player's phone, or <see langword="null"/> if none was found.</param>
+        /// <returns>Whether the player is using a phone.</returns>
+        public static bool TryGet(Player player, out Phone result) => (result = Get(player)) != null;
+
+        /// <summary>
         /// Gets a <see cref="Phone"/> given the specified <paramref name="phoneName"/>.
         /// </summary>
         /// <param name="phoneName">The name of the phone.</param>
@@ -248,6 +327,74 @@ namespace Exiled.API.Features
         /// <param name="result">A <see cref="IEnumerable{T}"/> of <see cref="Phone"/> which contains elements that satify the condition.</param>
         /// <returns><see langword="true"/> if <see cref="Phone"/> is not <see langword="null"/>, or <see langword="false"/> if <see cref="Phone"/> is <see langword="null"/>.</returns>
         public static bool TryGet(Func<Phone, bool> predicate, out IEnumerable<Phone> result) => (result = Get(predicate)).Any();
+
+        /// <summary>
+        /// Checks whether two players are connected through the shared phone line.
+        /// </summary>
+        /// <param name="first">The first player.</param>
+        /// <param name="second">The second player.</param>
+        /// <returns>Whether both players are connected to the call.</returns>
+        public static bool AreConnected(Player first, Player second) =>
+            first?.ReferenceHub != null && second?.ReferenceHub != null &&
+            LandlineCallManager.GetConnectionBetweenPlayers(first.ReferenceHub, second.ReferenceHub);
+
+        /// <summary>
+        /// Checks whether a player is registered as a user of this phone.
+        /// </summary>
+        /// <param name="player">The player to check.</param>
+        /// <returns>Whether the player is using this phone.</returns>
+        public bool IsUsedBy(Player player) => Get(player) == this;
+
+        /// <summary>
+        /// Checks whether a player's voice module and distance allow transmission through this phone.
+        /// </summary>
+        /// <param name="player">The player to check.</param>
+        /// <param name="volume">The transmit volume, or zero if the player cannot transmit.</param>
+        /// <returns>Whether the player can transmit through this phone.</returns>
+        public bool ValidatePlayer(Player player, out float volume)
+        {
+            volume = 0f;
+            return player?.ReferenceHub != null && Base.ValidatePlayer(player.ReferenceHub, out volume);
+        }
+
+        /// <summary>
+        /// Interacts with this phone to start, join, or disconnect a call as its current state allows.
+        /// </summary>
+        /// <param name="player">The interacting player. Defaults to <see cref="Server.Host"/>.</param>
+        public void TriggerPhone(Player player = null)
+        {
+            player ??= Server.Host;
+            if (player is not null)
+                Base.ServerInteract(player.ReferenceHub, 0);
+        }
+
+        /// <summary>
+        /// Rings the other phones if this phone is idle and the line is free.
+        /// </summary>
+        public void DialOut()
+        {
+            if (State == LandlinePhone.PhoneState.Idle && LandlinePhone.InCallInstances.Count == 0)
+                Base.ServerDialOut();
+        }
+
+        /// <summary>
+        /// Answers a ringing phone or joins an ongoing call from an idle phone.
+        /// </summary>
+        public void JoinCall()
+        {
+            if (IsRinging || (State == LandlinePhone.PhoneState.Idle && LandlinePhone.InCallInstances.Count > 0))
+                Base.ServerJoinCall();
+        }
+
+        /// <summary>
+        /// Disconnects this phone from the current call, even if several players are using it.
+        /// </summary>
+        /// <remarks>Use <see cref="TriggerPhone"/> to apply the normal player interaction rules.</remarks>
+        public void Disconnect()
+        {
+            if (IsInCall)
+                Base.ServerDisconnect();
+        }
 
         /// <summary>
         /// Returns the Phone in a human-readable format.
